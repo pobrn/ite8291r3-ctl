@@ -5,12 +5,25 @@ import sys
 import usb.core
 import usb.util
 
-VENDOR_ID   = 0x048D
-PRODUCT_IDS = [0x6004, 0x6006, 0x600B, 0xCE00]
-REV_NUMBER  = 0x0003 # 0.03
+DEVICES = {
+	(0x048D, 0x6004, 0x0003): 1,
+	(0x048D, 0x6006, 0x0003): 1,
+	(0x048D, 0x600B, 0x0003): 1,
+	(0x048D, 0xCE00, 0x0003): 1,
+	(0x1044, 0x7A3F, 0x0129): 3, # Gigabyte AERO 15 KC
+}
 
 NUM_ROWS = 6
 NUM_COLS = 21
+
+GIGABYTE_KEY_MAP = [
+	[  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
+	[  7,  19,  25,  31,  37,  43,  49,  55,  61,  67,  73,  85,  -1,  91,  -1,  97, 103, 109, 114,  -1,  -1],
+	[  8,  14,  20,  26,  32,  38,  44,  50,  56,  62,  68,  74,  92,  -1,  -1,  98, 104, 110,  -1,  -1,  -1],
+	[  9,  15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  75,  81,  87,  -1,  99, 105, 111, 116,  -1,  -1],
+	[ 10,  16,  22,  28,  34,  40,  46,  52,  58,  64,  70,  76,  82,  94,  -1, 100, 106, 112, 118,  -1,  -1],
+	[ 11,  17,  23,  29,  35,  41,  47,  53,  59,  65,  71,  77,  83,  89,  95, 101, 107, 113, 119,  -1,  -1],
+]
 
 ROW_BUFFER_LEN = 3 * NUM_COLS + 2
 
@@ -77,6 +90,12 @@ def effect(effect_id, args={}):
 	return f
 
 effects = {
+	"static": effect(0x01, {
+		"brightness": (effect_attrs.BRIGHTNESS, 25),
+		"color":      (effect_attrs.COLOR, colors.get("random")),
+		"save":       (effect_attrs.SAVE, 0),
+	}),
+
 	"breathing": effect(0x02, {
 		"speed":      (effect_attrs.SPEED, 5),
 		"brightness": (effect_attrs.BRIGHTNESS, 25),
@@ -143,16 +162,41 @@ effects = {
 }
 
 class ite8291r3:
-	def __init__(self, usb_dev, usb_out_descriptor, traffic_callback):
+	def __init__(self, usb_dev, usb_out_descriptor, traffic_callback, interface=1):
 		self.usb_dev = usb_dev
+		self.interface = interface
 		self.usb_out_descriptor = usb_out_descriptor
 		self.traffic_callback = traffic_callback
+		self.__pending_row = 0
+		self.__gigabyte_key_buf = bytearray(128 * 4)
+		for idx in range(128):
+			self.__gigabyte_key_buf[idx * 4] = idx
 
 	def __report_traffic(self, kind, direction, data):
 		if self.traffic_callback:
 			self.traffic_callback(kind, direction, data)
 
+	def __is_gigabyte(self):
+		return (self.usb_dev.idVendor, self.usb_dev.idProduct) == (0x1044, 0x7A3F)
+
 	def __send_data(self, payload):
+		if self.__is_gigabyte():
+			row = self.__pending_row
+			for col in range(NUM_COLS):
+				key_idx = GIGABYTE_KEY_MAP[row][col]
+				if key_idx < 0:
+					continue
+				base = key_idx * 4
+				self.__gigabyte_key_buf[base + 1] = payload[ROW_RED_OFFSET + col]
+				self.__gigabyte_key_buf[base + 2] = payload[ROW_GREEN_OFFSET + col]
+				self.__gigabyte_key_buf[base + 3] = payload[ROW_BLUE_OFFSET + col]
+			if row == NUM_ROWS - 1:
+				self.__send_ctrl(0x12, 0x00, 0x00, 0x08)
+				for i in range(0, 512, 64):
+					chunk = self.__gigabyte_key_buf[i:i+64]
+					self.__report_traffic("data", "out", chunk)
+					self.usb_dev.write(self.usb_out_descriptor, chunk)
+			return 512
 		self.__report_traffic("data", "out", payload)
 		return self.usb_dev.write(self.usb_out_descriptor, payload)
 
@@ -169,7 +213,7 @@ class ite8291r3:
 						    usb.util.CTRL_RECIPIENT_INTERFACE), # bmRequestType
 			0x009, # bRequest (HID set_report)
 			0x300, # wValue (HID feature)
-			0x001, # wIndex
+			self.interface, # wIndex
 			payload)
 
 	def __get_ctrl(self, length):
@@ -181,7 +225,7 @@ class ite8291r3:
 						    usb.util.CTRL_RECIPIENT_INTERFACE), # bmRequestType
 			0x001, # bRequest (HID get_report)
 			0x300, # wValue (HID feature)
-			0x001, # wIndex
+			self.interface, # wIndex
 			length)
 
 		self.__report_traffic("ctrl", "in", data)
@@ -199,13 +243,21 @@ class ite8291r3:
 		return list(self.__get_ctrl(8)[2:]) # skip command id and control code
 
 	def __set_row_index(self, row_idx):
+		if self.__is_gigabyte():
+			self.__pending_row = row_idx
+			return
 		self.__send_ctrl(commands.SET_ROW_INDEX, 0x00, row_idx)
 
 	def __set_effect_impl(self, control, effect=0x00, speed=0x00, brightness=0x00, color=0x00, direction_or_reactive=0x00, save=0x00):
 		self.__send_ctrl(commands.SET_EFFECT, control, effect, speed, brightness, color, direction_or_reactive, save)
 
 	def set_effect(self, effect_data):
-		self.__set_effect_impl(0x02, *effect_data)
+		data = list(effect_data)
+		if (self.usb_dev.idVendor, self.usb_dev.idProduct) == (0x1044, 0x7A3F) and len(data) > effect_attrs.COLOR:
+			# Gigabyte 1044:7A3F maps color slots as: 1=red, 2=green, 3=yellow, 4=blue, 5=orange, 6=purple, 7=teal
+			gigabyte_color_map = {1: 1, 2: 5, 3: 3, 4: 2, 5: 4, 6: 7, 7: 6, 8: 8}
+			data[effect_attrs.COLOR] = gigabyte_color_map.get(data[effect_attrs.COLOR], data[effect_attrs.COLOR])
+		self.__set_effect_impl(0x02, *data)
 
 	def set_brightness(self, brightness):
 		if not (0 <= brightness <= 50):
@@ -300,23 +352,24 @@ def get(loc, traffic_callback):
 		(bus, addr) = loc
 		dev = usb.core.find(bus=bus, address=addr)
 	else:
-		dev = usb.core.find(idVendor=VENDOR_ID, custom_match=lambda d: d.idProduct in PRODUCT_IDS and d.bcdDevice == REV_NUMBER)
+		dev = usb.core.find(custom_match=lambda d: (d.idVendor, d.idProduct, d.bcdDevice) in DEVICES)
 
 	if not dev:
 		raise FileNotFoundError("no suitable device found")
 
-	if dev.is_kernel_driver_active(1):
-		dev.detach_kernel_driver(1)
+	intf = DEVICES.get((dev.idVendor, dev.idProduct, dev.bcdDevice), 1)
+
+	if dev.is_kernel_driver_active(intf):
+		dev.detach_kernel_driver(intf)
 
 	cfg = dev.get_active_configuration()
 	out_descriptor = usb.util.find_descriptor(
-		cfg[(1, 0)],
+		cfg[(intf, 0)],
 		custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT,
 	)
 
-	return ite8291r3(dev, out_descriptor, traffic_callback)
+	return ite8291r3(dev, out_descriptor, traffic_callback, interface=intf)
 
 def get_all():
 	return usb.core.find(find_all=True,
-			     idVendor=VENDOR_ID,
-			     custom_match=lambda d: d.idProduct in PRODUCT_IDS and d.bcdDevice == REV_NUMBER)
+			     custom_match=lambda d: (d.idVendor, d.idProduct, d.bcdDevice) in DEVICES)

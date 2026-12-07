@@ -255,11 +255,15 @@ class ite8291r3:
 		data = list(effect_data)
 		if (self.usb_dev.idVendor, self.usb_dev.idProduct) == (0x1044, 0x7A3F):
 			if len(data) > effect_attrs.EFFECT:
-				# Effect ID mapping: Tongfang 0x05 (rainbow) -> Gigabyte 0x09; Tongfang 0x09 (marquee) -> Gigabyte 0x05
+				# Effect ID mapping: Tongfang 0x05 (rainbow) -> Gigabyte 0x03 (Wave) with Rainbow color (0x08)
 				if data[effect_attrs.EFFECT] == 0x05:
-					data[effect_attrs.EFFECT] = 0x09
+					data[effect_attrs.EFFECT] = 0x03
+					if len(data) > effect_attrs.COLOR:
+						data[effect_attrs.COLOR] = 0x08
 					if len(data) > effect_attrs.SPEED and data[effect_attrs.SPEED] == 0:
-						data[effect_attrs.SPEED] = 5
+						data[effect_attrs.SPEED] = 4
+					if len(data) > effect_attrs.DIRECTION and data[effect_attrs.DIRECTION] == 0:
+						data[effect_attrs.DIRECTION] = 1
 				elif data[effect_attrs.EFFECT] == 0x09:
 					data[effect_attrs.EFFECT] = 0x05
 			if len(data) > effect_attrs.COLOR:

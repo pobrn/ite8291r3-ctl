@@ -285,13 +285,14 @@ class ite8291r3:
 
 	def turn_off(self):
 		if self.__is_gigabyte():
-			self.set_brightness(0)
+			self.__set_effect_impl(0x02, effect=0x01, brightness=0x00, color=0x00)
 			return
 		self.__set_effect_impl(control=0x01)
 
 	def is_off(self):
 		if self.__is_gigabyte():
-			return self.get_brightness() == 0
+			eff = self.get_effect()
+			return eff[effect_attrs.BRIGHTNESS] == 0 or eff[effect_attrs.COLOR] == 0
 		self.__send_ctrl(commands.GET_EFFECT)
 		return self.__get_ctrl(8)[1] == 0x01
 

@@ -17,11 +17,11 @@ NUM_ROWS = 6
 NUM_COLS = 21
 
 GIGABYTE_KEY_MAP = [
-	[  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
-	[  7,  19,  25,  31,  37,  43,  49,  55,  61,  67,  73,  85,  -1,  91,  -1,  97, 103, 109, 114,  -1,  -1],
-	[  8,  14,  20,  26,  32,  38,  44,  50,  56,  62,  68,  74,  92,  -1,  -1,  98, 104, 110,  -1,  -1,  -1],
-	[  9,  15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  75,  81,  87,  -1,  99, 105, 111, 116,  -1,  -1],
-	[ 10,  16,  22,  28,  34,  40,  46,  52,  58,  64,  70,  76,  82,  94,  -1, 100, 106, 112, 118,  -1,  -1],
+	[  6,  12,  18,  24,  -1,  42,  42,  -1,  -1,  60,  66,  72,  -1,  84,  90,  96,  -1, 102, 108,  -1,  -1],
+	[  7,  -1,  19,  25,  31,  37,  43,  49,  55,  61,  67,  73,  85,  -1,  91,  -1,  97, 103, 109, 114,  -1],
+	[  8,  -1,  14,  20,  26,  32,  38,  44,  50,  56,  62,  68,  74,  92,  -1,  -1,  98, 104, 110,  -1,  -1],
+	[  9,  -1,  15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  75,  81,  87,  -1,  99, 105, 111, 116,  -1],
+	[ 10,  16,  22,  28,  34,  40,  46,  52,  58,  64,  70,  76,  82,  94,  -1,  -1, 100, 106, 112, 118,  -1],
 	[ 11,  17,  23,  29,  35,  41,  47,  53,  59,  65,  71,  77,  83,  89,  95, 101, 107, 113, 119,  -1,  -1],
 ]
 
@@ -253,10 +253,19 @@ class ite8291r3:
 
 	def set_effect(self, effect_data):
 		data = list(effect_data)
-		if (self.usb_dev.idVendor, self.usb_dev.idProduct) == (0x1044, 0x7A3F) and len(data) > effect_attrs.COLOR:
-			# Gigabyte 1044:7A3F maps color slots as: 1=red, 2=green, 3=yellow, 4=blue, 5=orange, 6=purple, 7=teal
-			gigabyte_color_map = {1: 1, 2: 5, 3: 3, 4: 2, 5: 4, 6: 7, 7: 6, 8: 8}
-			data[effect_attrs.COLOR] = gigabyte_color_map.get(data[effect_attrs.COLOR], data[effect_attrs.COLOR])
+		if (self.usb_dev.idVendor, self.usb_dev.idProduct) == (0x1044, 0x7A3F):
+			if len(data) > effect_attrs.EFFECT:
+				# Effect ID mapping: Tongfang 0x05 (rainbow) -> Gigabyte 0x09; Tongfang 0x09 (marquee) -> Gigabyte 0x05
+				if data[effect_attrs.EFFECT] == 0x05:
+					data[effect_attrs.EFFECT] = 0x09
+					if len(data) > effect_attrs.SPEED and data[effect_attrs.SPEED] == 0:
+						data[effect_attrs.SPEED] = 5
+				elif data[effect_attrs.EFFECT] == 0x09:
+					data[effect_attrs.EFFECT] = 0x05
+			if len(data) > effect_attrs.COLOR:
+				# Gigabyte 1044:7A3F maps color slots as: 1=red, 2=green, 3=yellow, 4=blue, 5=orange, 6=purple, 7=teal
+				gigabyte_color_map = {1: 1, 2: 5, 3: 3, 4: 2, 5: 4, 6: 7, 7: 6, 8: 8}
+				data[effect_attrs.COLOR] = gigabyte_color_map.get(data[effect_attrs.COLOR], data[effect_attrs.COLOR])
 		self.__set_effect_impl(0x02, *data)
 
 	def set_brightness(self, brightness):
